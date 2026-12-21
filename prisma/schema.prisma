@@ -1,0 +1,775 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum CustomerStage {
+  STUDENT
+  FRESHER
+  WORKING_PROFESSIONAL
+  FREELANCER
+  OTHER
+}
+
+enum PackageCategory {
+  BASIC_2D
+  ANIMATED
+  INTERACTIVE_3D
+  CUSTOM
+}
+
+enum OrderStatus {
+  NEW_REQUEST
+  UNDER_REVIEW
+  QUOTATION_SENT
+  WAITING_FOR_ADVANCE
+  CONFIRMED
+  DEVELOPMENT
+  PREVIEW_READY
+  REVISION
+  WAITING_FOR_FINAL_PAYMENT
+  COMPLETED
+  DELIVERED
+  CANCELLED
+  REJECTED
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  CHANGES_REQUESTED
+  REJECTED
+  EXPIRED
+}
+
+enum PaymentType {
+  ADVANCE
+  FINAL
+  FULL
+  MANUAL
+}
+
+enum PaymentProvider {
+  RAZORPAY
+  CASHFREE
+  MANUAL
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  VERIFIED
+  FAILED
+  REFUNDED
+}
+
+enum PreviewStatus {
+  ACTIVE
+  APPROVED
+  CHANGES_REQUESTED
+  SUPERSEDED
+}
+
+enum RevisionPriority {
+  NORMAL
+  HIGH
+}
+
+enum RevisionStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  DECLINED
+}
+
+enum SenderRole {
+  CUSTOMER
+  ADMIN
+  SYSTEM
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+}
+
+enum EmailStatus {
+  NOT_SENT
+  QUEUED
+  SENT
+  FAILED
+  NOT_CONFIGURED
+}
+
+enum FileCategory {
+  RESUME
+  PROFILE_PHOTO
+  PROJECT_SCREENSHOT
+  LOGO
+  REFERENCE
+  DOCUMENT
+  PAYMENT_EVIDENCE
+  SOURCE_CODE
+  CMS_MEDIA
+}
+
+enum StorageDriver {
+  LOCAL
+  S3
+}
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum EnquiryStatus {
+  NEW
+  REPLIED
+  ARCHIVED
+}
+
+// =============================================================================
+// IDENTITY & AUTH
+// =============================================================================
+
+model User {
+  id            String     @id @default(cuid())
+  email         String     @unique
+  passwordHash  String
+  name          String
+  phone         String?
+  role          UserRole   @default(CUSTOMER)
+  status        UserStatus @default(ACTIVE)
+  emailVerified Boolean    @default(false)
+  lastLoginAt   DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  customerProfile    CustomerProfile?
+  adminProfile       Admin?
+  sessions           Session[]
+  passwordResets     PasswordResetToken[]
+  orders             Order[]
+  payments           Payment[]
+  uploadedFiles      UploadedFile[]
+  messages           Message[]
+  notifications      Notification[]
+  revisionRequests   RevisionRequest[]
+  orderActivities    OrderActivity[]
+  quotationRevisions QuotationRevision[]
+  auditLogs          AuditLog[]
+  verifiedPayments   Payment[]            @relation("VerifiedByAdmin")
+  createdPreviews    ProjectPreview[]     @relation("PreviewCreatedByAdmin")
+  updatedContents    WebsiteContent[]     @relation("ContentUpdatedByAdmin")
+
+  @@index([role, status])
+  @@index([createdAt])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model CustomerProfile {
+  id             String        @id @default(cuid())
+  userId         String        @unique
+  whatsappNumber String?
+  profession     String?
+  organization   String?
+  currentStatus  CustomerStage @default(STUDENT)
+  bio            String?
+  avatarFileId   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Admin {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  title        String   @default("Studio Administrator")
+  permissions  Json     @default("[\"*\"]")
+  isSuperAdmin Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// =============================================================================
+// CATALOG, CAMPAIGNS & SHOWCASE
+// =============================================================================
+
+model Package {
+  id              String          @id @default(cuid())
+  slug            String          @unique
+  name            String
+  category        PackageCategory
+  tagline         String
+  description     String
+  pricePaise      Int?
+  isCustomQuote   Boolean         @default(false)
+  deliveryDaysMin Int             @default(5)
+  deliveryDaysMax Int             @default(10)
+  revisionLimit   Int             @default(2)
+  features        Json            @default("[]")
+  exclusions      Json            @default("[]")
+  badge           String?
+  isFeatured      Boolean         @default(false)
+  isActive        Boolean         @default(true)
+  sortOrder       Int             @default(0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  orders     Order[]
+  quotations Quotation[]
+
+  @@index([isActive, sortOrder])
+}
+
+model Campaign {
+  id                 String    @id @default(cuid())
+  slug               String    @unique
+  name               String
+  headline           String
+  description        String
+  launchPricePaise   Int
+  advancePaise       Int
+  finalPaise         Int
+  maxBookings        Int       @default(100)
+  isActive           Boolean   @default(true)
+  startsAt           DateTime?
+  endsAt             DateTime?
+  eligiblePackageIds String[]  @default([])
+  includedFeatures   Json      @default("[]")
+  excludedFeatures   Json      @default("[]")
+  terms              Json      @default("[]")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  bookings   CampaignBooking[]
+  quotations Quotation[]
+}
+
+model CampaignBooking {
+  id            String   @id @default(cuid())
+  campaignId    String
+  orderId       String   @unique
+  paymentId     String   @unique
+  bookingNumber Int
+  confirmedAt   DateTime @default(now())
+  metadata      Json     @default("{}")
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment  Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@unique([campaignId, bookingNumber])
+  @@index([campaignId, confirmedAt])
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  category    String
+  summary     String
+  description String
+  techStack   String[] @default([])
+  imageUrl    String?
+  demoUrl     String
+  isDemo      Boolean  @default(true)
+  isFeatured  Boolean  @default(false)
+  isPublished Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  metrics     Json     @default("{}")
+  highlights  String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished, isFeatured, sortOrder])
+}
+
+// =============================================================================
+// ORDERS, QUOTATIONS & WORKFLOW
+// =============================================================================
+
+model Order {
+  id                    String          @id @default(cuid())
+  orderNumber           String          @unique
+  userId                String?
+  customerName          String
+  customerEmail         String
+  customerPhone         String
+  whatsappNumber        String?
+  profession            String
+  organization          String?
+  currentStage          CustomerStage   @default(STUDENT)
+  packageId             String?
+  portfolioType         PackageCategory
+  isLaunchOffer         Boolean         @default(false)
+  designPreferences     Json            @default("{}")
+  selectedSections      Json            @default("[]")
+  additionalFeatures    Json            @default("[]")
+  referenceUrls         String[]        @default([])
+  budgetRange           String?
+  preferredDeliveryDate DateTime?
+  instructions          String?
+  status                OrderStatus     @default(NEW_REQUEST)
+  internalNotes         String?
+  assignedDeliveryDate  DateTime?
+  liveSiteUrl           String?
+  sourceCodeFileId      String?
+  sourceCodeUnlocked    Boolean         @default(false)
+  deliveryNotes         String?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  user             User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  package          Package?          @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  items            OrderItem[]
+  activities       OrderActivity[]
+  quotations       Quotation[]
+  payments         Payment[]
+  invoices         Invoice[]
+  previews         ProjectPreview[]
+  revisionRequests RevisionRequest[]
+  messages         Message[]
+  notifications    Notification[]
+  files            UploadedFile[]
+  campaignBooking  CampaignBooking?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([customerEmail])
+  @@index([isLaunchOffer, status])
+}
+
+model OrderItem {
+  id             String   @id @default(cuid())
+  orderId        String
+  title          String
+  description    String?
+  itemType       String   @default("PACKAGE")
+  quantity       Int      @default(1)
+  unitPricePaise Int
+  totalPaise     Int
+  createdAt      DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model OrderActivity {
+  id          String       @id @default(cuid())
+  orderId     String
+  actorUserId String?
+  actorRole   SenderRole
+  action      String
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus?
+  note        String?
+  metadata    Json         @default("{}")
+  createdAt   DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+}
+
+model Quotation {
+  id                    String          @id @default(cuid())
+  quotationNumber       String          @unique
+  orderId               String
+  packageId             String?
+  campaignId            String?
+  version               Int             @default(1)
+  status                QuotationStatus @default(DRAFT)
+  isLaunchOffer         Boolean         @default(false)
+  basePricePaise        Int
+  extrasTotalPaise      Int             @default(0)
+  domainHostingPaise    Int             @default(0)
+  discountPaise         Int             @default(0)
+  totalPricePaise       Int
+  advanceAmountPaise    Int
+  finalAmountPaise      Int
+  estimatedDeliveryDays Int             @default(7)
+  revisionLimit         Int             @default(2)
+  lineItems             Json            @default("[]")
+  terms                 String?
+  notes                 String?
+  customerFeedback      String?
+  expiresAt             DateTime?
+  sentAt                DateTime?
+  respondedAt           DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  order     Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  package   Package?            @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  campaign  Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  revisions QuotationRevision[]
+  payments  Payment[]
+
+  @@index([orderId, version])
+  @@index([status])
+}
+
+model QuotationRevision {
+  id              String   @id @default(cuid())
+  quotationId     String
+  version         Int
+  snapshot        Json
+  changedByUserId String?
+  reason          String?
+  createdAt       DateTime @default(now())
+
+  quotation Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  changedBy User?     @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([quotationId, version])
+}
+
+// =============================================================================
+// PAYMENTS & INVOICES
+// =============================================================================
+
+model Payment {
+  id                   String          @id @default(cuid())
+  orderId              String
+  userId               String?
+  quotationId          String?
+  paymentType          PaymentType
+  provider             PaymentProvider @default(RAZORPAY)
+  status               PaymentStatus   @default(CREATED)
+  amountPaise          Int
+  currency             String          @default("INR")
+  razorpayOrderId      String?         @unique
+  razorpayPaymentId    String?         @unique
+  razorpaySignature    String?
+  manualReference      String?
+  manualEvidenceFileId String?
+  verifiedByAdminId    String?
+  verifiedAt           DateTime?
+  failureReason        String?
+  idempotencyKey       String?         @unique
+  metadata             Json            @default("{}")
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  quotation       Quotation?       @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  verifiedByAdmin User?            @relation("VerifiedByAdmin", fields: [verifiedByAdminId], references: [id], onDelete: SetNull)
+  invoice         Invoice?
+  campaignBooking CampaignBooking?
+
+  @@index([orderId, status])
+  @@index([status, createdAt])
+  @@index([userId])
+}
+
+model Invoice {
+  id             String   @id @default(cuid())
+  invoiceNumber  String   @unique
+  orderId        String
+  paymentId      String   @unique
+  customerName   String
+  customerEmail  String
+  customerPhone  String?
+  lineItems      Json     @default("[]")
+  subtotalPaise  Int
+  taxPaise       Int      @default(0)
+  totalPaise     Int
+  amountPaidPaise Int
+  currency       String   @default("INR")
+  notes          String?
+  issuedAt       DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([issuedAt])
+}
+
+// =============================================================================
+// PREVIEWS, REVISIONS, MESSAGES & NOTIFICATIONS
+// =============================================================================
+
+model ProjectPreview {
+  id               String        @id @default(cuid())
+  orderId          String
+  version          Int           @default(1)
+  title            String
+  previewUrl       String
+  notes            String?
+  status           PreviewStatus @default(ACTIVE)
+  customerFeedback String?
+  createdByAdminId String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  order            Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  createdByAdmin   User?             @relation("PreviewCreatedByAdmin", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  revisionRequests RevisionRequest[]
+
+  @@index([orderId, version])
+}
+
+model RevisionRequest {
+  id            String           @id @default(cuid())
+  orderId       String
+  previewId     String?
+  userId        String
+  description   String
+  priority      RevisionPriority @default(NORMAL)
+  status        RevisionStatus   @default(OPEN)
+  adminResponse String?
+  resolvedAt    DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  preview ProjectPreview? @relation(fields: [previewId], references: [id], onDelete: SetNull)
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
+}
+
+model Message {
+  id                String     @id @default(cuid())
+  orderId           String
+  senderUserId      String?
+  senderRole        SenderRole
+  senderName        String
+  body              String
+  attachmentFileIds String[]   @default([])
+  isReadByCustomer  Boolean    @default(false)
+  isReadByAdmin     Boolean    @default(false)
+  createdAt         DateTime   @default(now())
+
+  order  Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sender User? @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+}
+
+model Notification {
+  id          String              @id @default(cuid())
+  userId      String?
+  targetRole  SenderRole          @default(CUSTOMER)
+  orderId     String?
+  type        String
+  title       String
+  body        String
+  link        String?
+  isRead      Boolean             @default(false)
+  channel     NotificationChannel @default(IN_APP)
+  emailStatus EmailStatus         @default(NOT_SENT)
+  createdAt   DateTime            @default(now())
+
+  user  User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([targetRole, isRead, createdAt])
+}
+
+// =============================================================================
+// PRIVATE FILE STORAGE
+// =============================================================================
+
+model UploadedFile {
+  id             String        @id @default(cuid())
+  ownerUserId    String?
+  orderId        String?
+  category       FileCategory
+  originalName   String
+  storageKey     String        @unique
+  storageDriver  StorageDriver @default(LOCAL)
+  mimeType       String
+  sizeBytes      Int
+  sha256Checksum String
+  isPublic       Boolean       @default(false)
+  isDeleted      Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+
+  owner User?  @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, category])
+  @@index([ownerUserId])
+}
+
+// =============================================================================
+// CMS, SETTINGS, FAQ, TESTIMONIALS, ENQUIRIES & AUDIT LOGS
+// =============================================================================
+
+model WebsiteContent {
+  id               String        @id @default(cuid())
+  page             String
+  sectionKey       String
+  title            String?
+  subtitle         String?
+  body             String?
+  data             Json          @default("{}")
+  status           ContentStatus @default(PUBLISHED)
+  sortOrder        Int           @default(0)
+  updatedByAdminId String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  updatedByAdmin User? @relation("ContentUpdatedByAdmin", fields: [updatedByAdminId], references: [id], onDelete: SetNull)
+
+  @@unique([page, sectionKey])
+  @@index([page, status, sortOrder])
+}
+
+model WebsiteMedia {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  title     String
+  altText   String?
+  url       String
+  mimeType  String   @default("image/webp")
+  fileId    String?
+  category  String   @default("general")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model WebsiteSettings {
+  id                  String   @id @default(cuid())
+  key                 String   @unique @default("global")
+  brandName           String   @default("FirstFolio")
+  tagline             String   @default("Your Identity. Your Portfolio. Your Future.")
+  logoUrl             String?
+  announcementEnabled Boolean  @default(true)
+  announcementText    String   @default("LIMITED LAUNCH OFFER — Your First Portfolio for Just ₹299!")
+  announcementLink    String   @default("/pricing#launch-offer")
+  contactEmail        String   @default("hello@firstfolio.studio")
+  contactPhone        String?
+  whatsappNumber      String?
+  address             String?
+  socialLinks         Json     @default("{}")
+  seoTitle            String   @default("FirstFolio — Custom 3D Portfolio Website Development Studio")
+  seoDescription      String   @default("Turn your skills, projects and achievements into a powerful digital identity with a custom 2D, animated, or interactive 3D portfolio website built exclusively for you.")
+  maintenanceMode     Boolean  @default(false)
+  maintenanceMessage  String?
+  paymentProvider     String   @default("RAZORPAY")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model FaqItem {
+  id          String   @id @default(cuid())
+  question    String
+  answer      String
+  category    String   @default("General")
+  sortOrder   Int      @default(0)
+  isPublished Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished, sortOrder])
+}
+
+model Testimonial {
+  id          String   @id @default(cuid())
+  authorName  String
+  authorRole  String
+  quote       String
+  rating      Int      @default(5)
+  isPublished Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished, sortOrder])
+}
+
+model ContactEnquiry {
+  id         String        @id @default(cuid())
+  name       String
+  email      String
+  phone      String?
+  subject    String
+  message    String
+  status     EnquiryStatus @default(NEW)
+  adminNotes String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  actorEmail  String?
+  actorRole   String?
+  action      String
+  entityType  String
+  entityId    String?
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+}

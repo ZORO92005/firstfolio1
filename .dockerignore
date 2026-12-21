@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+.github
+.env
+.env.*
+!.env.example
+private-uploads
+public/uploads
+*.log
+*.bat
+coverage
+docs
+tests
+README.md
+tsconfig.tsbuildinfo
