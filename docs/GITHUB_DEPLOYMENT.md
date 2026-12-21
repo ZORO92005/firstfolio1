@@ -10,7 +10,10 @@ Repository: `https://github.com/ZORO92005/firstfolio`
 - Private file uploads (outside `public/`)
 - Server-side Razorpay order creation, HMAC verification, and webhooks
 
-To deploy automatically from GitHub, connect `ZORO92005/firstfolio` to a full-stack host (Vercel, Render, Railway, or a Docker/VPS host). GitHub Actions CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) automatically runs Prisma validation, TypeScript checks, unit tests, and production builds on every push and pull request to `main`.
+To deploy automatically from GitHub, connect `ZORO92005/firstfolio` to a full-stack host (Vercel, Render, Railway, or a Docker/VPS host). The included self-contained workflow [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) runs on every push to `main` (and manual **Run workflow**):
+- Verifies Prisma schema, TypeScript types, unit tests, and Next.js production build.
+- **Automatically publishes a production Docker image to GHCR (`ghcr.io/zoro92005/firstfolio:latest`) with zero extra secrets.**
+- Automatically deploys to **Vercel** and/or triggers **Render** once their optional repository secrets are added.
 
 ---
 

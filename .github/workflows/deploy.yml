@@ -1,0 +1,166 @@
+name: Deploy FirstFolio
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Verify schema, types, unit tests, and Next.js production build
+  # ---------------------------------------------------------------------------
+  verify:
+    name: Verify & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://ci_check:ci_check@localhost:5432/firstfolio?schema=public
+      SESSION_SECRET: ci_only_dummy_secret_value_not_used_in_production_32chars
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Production build
+        run: npm run build
+
+  # ---------------------------------------------------------------------------
+  # 2. Build & publish Docker image to GitHub Container Registry (GHCR)
+  #    Works automatically out of the box using built-in GITHUB_TOKEN.
+  # ---------------------------------------------------------------------------
+  publish-image:
+    name: Publish Docker Image (GHCR)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lowercase repository owner/name
+        id: meta
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Add image summary
+        run: |
+          echo "### Docker Image Published" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${{ steps.meta.outputs.image }}:latest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${{ steps.meta.outputs.image }}:${{ github.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy full-stack app to Vercel Production (auto-runs once secrets set)
+  #    Required GitHub Secrets: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID
+  # ---------------------------------------------------------------------------
+  deploy-vercel:
+    name: Deploy to Vercel
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Deploy if Vercel secrets are configured
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "### Vercel Deploy Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Add \`VERCEL_TOKEN\`, \`VERCEL_ORG_ID\`, and \`VERCEL_PROJECT_ID\` in **Settings -> Secrets and variables -> Actions** to enable auto-deploy to Vercel." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping Vercel deploy (secrets not configured)."
+            exit 0
+          fi
+
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+          DEPLOY_URL=$(npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          echo "### Deployed to Vercel" >> "$GITHUB_STEP_SUMMARY"
+          echo "- URL: ${DEPLOY_URL}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 4. Trigger Render Production Deploy Hook (auto-runs once secret set)
+  #    Required GitHub Secret: RENDER_DEPLOY_HOOK_URL
+  # ---------------------------------------------------------------------------
+  deploy-render:
+    name: Trigger Render Deploy
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+
+    steps:
+      - name: Trigger Render hook if configured
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "### Render Deploy Skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Add \`RENDER_DEPLOY_HOOK_URL\` in **Settings -> Secrets and variables -> Actions** to trigger Render deploys automatically." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping Render deploy (secret not configured)."
+            exit 0
+          fi
+
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "### Triggered Render Production Deploy" >> "$GITHUB_STEP_SUMMARY"
